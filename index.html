@@ -59,7 +59,7 @@ SCRAMBLE</textarea>
             <div>
               <span class="field-label">Interior</span>
               <div class="segmented full" role="group" aria-label="Tile interior fill">
-                <button type="button" id="fill-white" class="seg-btn active">White</button>
+                <button type="button" id="fill-solid" class="seg-btn active">Solid</button>
                 <button type="button" id="fill-none" class="seg-btn">Clear</button>
               </div>
             </div>
@@ -86,16 +86,37 @@ SCRAMBLE</textarea>
           </div>
 
           <div class="mt-sm">
-            <span class="field-label">Ink color</span>
-            <div class="color-row">
-              <input type="color" id="stroke-color" value="#111111" aria-label="Stroke color" />
-              <div class="swatches">
-                <button type="button" class="swatch active" data-color="#111111" style="background:#111111" title="Black"></button>
-                <button type="button" class="swatch" data-color="#374151" style="background:#374151" title="Charcoal"></button>
-                <button type="button" class="swatch" data-color="#4e2a84" style="background:#4e2a84" title="Scouts Purple"></button>
-                <button type="button" class="swatch" data-color="#1b365d" style="background:#1b365d" title="Navy"></button>
-                <button type="button" class="swatch" data-color="#1e5631" style="background:#1e5631" title="Forest"></button>
-              </div>
+            <span class="field-label">Colors</span>
+            <div class="theme-swatches" role="group" aria-label="Color presets">
+              <button type="button" class="theme-chip active" data-theme="classic" title="Classic Ink">
+                <span class="theme-dot" style="background:#ffffff;border-color:#111111"></span>Classic
+              </button>
+              <button type="button" class="theme-chip" data-theme="wood" title="Wood Tile">
+                <span class="theme-dot" style="background:#f5e6c8;border-color:#8c5a2b"></span>Wood
+              </button>
+              <button type="button" class="theme-chip" data-theme="inverted" title="Inverted">
+                <span class="theme-dot" style="background:#111111;border-color:#111111"></span>Dark
+              </button>
+              <button type="button" class="theme-chip" data-theme="scouts" title="Scouts Purple">
+                <span class="theme-dot" style="background:#f3effa;border-color:#4e2a84"></span>Scouts
+              </button>
+              <button type="button" class="theme-chip" data-theme="blueprint" title="Blueprint">
+                <span class="theme-dot" style="background:#edf3fb;border-color:#1b365d"></span>Blue
+              </button>
+            </div>
+            <div class="color-custom-grid mt-xs">
+              <label class="color-well">
+                <input type="color" id="edge-color" value="#111111" aria-label="Edge color" />
+                <span>Edge</span>
+              </label>
+              <label class="color-well">
+                <input type="color" id="text-color" value="#111111" aria-label="Text color" />
+                <span>Text</span>
+              </label>
+              <label class="color-well" id="fill-color-wrap">
+                <input type="color" id="fill-color" value="#ffffff" aria-label="Tile background color" />
+                <span>Fill</span>
+              </label>
             </div>
           </div>
         </div>

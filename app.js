@@ -57,14 +57,25 @@
 
   const STORAGE_KEY = "scrambler:settings:v1";
 
+  const COLOR_THEMES = {
+    classic: { edgeColor: "#111111", textColor: "#111111", fillColor: "#ffffff" },
+    wood: { edgeColor: "#8c5a2b", textColor: "#2b1b12", fillColor: "#f5e6c8" },
+    inverted: { edgeColor: "#111111", textColor: "#ffffff", fillColor: "#111111" },
+    scouts: { edgeColor: "#4e2a84", textColor: "#4e2a84", fillColor: "#f3effa" },
+    blueprint: { edgeColor: "#1b365d", textColor: "#1b365d", fillColor: "#edf3fb" },
+  };
+
   const DEFAULTS = {
     text: "CITY\nSCRAMBLE",
     mode: "filled", // "filled" | "hidden"
     tileStyle: "flat", // "flat" | "beveled"
-    interior: "white", // "white" | "none"
+    interior: "solid", // "solid" | "none"
     fontKey: "montserrat",
     align: "center", // "left" | "center" | "right"
-    strokeColor: "#111111",
+    edgeColor: "#111111",
+    textColor: "#111111",
+    fillColor: "#ffffff",
+    colorTheme: "classic", // theme key or null
     seed: "city-scramble",
     heightJitter: 8,
     rotationJitter: 4.5,
@@ -100,7 +111,10 @@
         interior: state.interior,
         fontKey: state.fontKey,
         align: state.align,
-        strokeColor: state.strokeColor,
+        edgeColor: state.edgeColor,
+        textColor: state.textColor,
+        fillColor: state.fillColor,
+        colorTheme: state.colorTheme,
         seed: state.seed,
         heightJitter: state.heightJitter,
         rotationJitter: state.rotationJitter,
@@ -134,6 +148,15 @@
           state[key] = saved[key];
         }
       }
+      // Migrate legacy single-color settings if present
+      if (saved.strokeColor && !saved.edgeColor && !saved.textColor) {
+        state.edgeColor = saved.strokeColor;
+        state.textColor = saved.strokeColor;
+        state.colorTheme = null;
+      }
+      if (state.interior === "white") {
+        state.interior = "solid";
+      }
       if (Array.isArray(saved.overrides)) {
         state.overrides = new Map(
           saved.overrides.filter(
@@ -157,17 +180,20 @@
     document.getElementById("style-flat").classList.toggle("active", state.tileStyle === "flat");
     document.getElementById("style-beveled").classList.toggle("active", state.tileStyle === "beveled");
 
-    document.getElementById("fill-white").classList.toggle("active", state.interior === "white");
+    document.getElementById("fill-solid").classList.toggle("active", state.interior === "solid");
     document.getElementById("fill-none").classList.toggle("active", state.interior === "none");
+    document.getElementById("fill-color-wrap").classList.toggle("disabled", state.interior === "none");
 
     document.getElementById("font-select").value = state.fontKey;
     document.querySelectorAll("[data-align]").forEach((b) =>
       b.classList.toggle("active", b.getAttribute("data-align") === state.align)
     );
 
-    document.getElementById("stroke-color").value = state.strokeColor;
-    document.querySelectorAll(".swatch").forEach((s) =>
-      s.classList.toggle("active", s.getAttribute("data-color").toLowerCase() === state.strokeColor.toLowerCase())
+    document.getElementById("edge-color").value = state.edgeColor;
+    document.getElementById("text-color").value = state.textColor;
+    document.getElementById("fill-color").value = state.fillColor;
+    document.querySelectorAll("[data-theme]").forEach((t) =>
+      t.classList.toggle("active", t.getAttribute("data-theme") === state.colorTheme)
     );
 
     document.getElementById("seed-input").value = state.seed;
@@ -434,8 +460,9 @@
     const { tiles, totalTiles, width, height } = computeLayout(state.text);
     const meta = FONTS[state.fontKey];
     const font = fontCache.get(state.fontKey);
-    const stroke = state.strokeColor;
-    const fill = state.interior === "white" ? "#ffffff" : "none";
+    const edgeColor = state.edgeColor;
+    const textColor = state.textColor;
+    const fill = state.interior === "solid" ? state.fillColor : "none";
     const sw = state.strokeWidth;
     const r = state.cornerRadius;
     const beveled = state.tileStyle === "beveled";
@@ -467,7 +494,7 @@
         ? `class="tile-node" data-tile-index="${tile.index}"`
         : "";
       const transform = `translate(${round(tile.cx)} ${round(tile.cy)}) rotate(${round(tile.rot)})`;
-      const frame = buildTileFrameSvg(fill, stroke, sw, r, beveled);
+      const frame = buildTileFrameSvg(fill, edgeColor, sw, r, beveled);
 
       const ptStr = String(tile.points);
       const isDouble = ptStr.length > 1;
@@ -483,7 +510,7 @@
             letterBaselineY,
             "center"
           );
-          glyphs += `<path d="${dLetter}" fill="${stroke}"/>`;
+          glyphs += `<path d="${dLetter}" fill="${textColor}"/>`;
         }
         const dPoint = getGlyphPathD(
           font,
@@ -493,13 +520,13 @@
           isDouble ? pointBaselineDoubleY : pointBaselineY,
           "right"
         );
-        glyphs += `<path d="${dPoint}" fill="${stroke}"/>`;
+        glyphs += `<path d="${dPoint}" fill="${textColor}"/>`;
       } else {
         const fontFamilyAttr = escapeXml(meta.cssFamily);
         if (tile.visible) {
-          glyphs += `<text x="${isDouble ? -3 : 0}" y="${beveled ? -1.5 : 0}" text-anchor="middle" dominant-baseline="central" font-family="${fontFamilyAttr}" font-weight="${meta.cssWeight}" font-size="${round(letterSize)}" fill="${stroke}">${tile.letter}</text>`;
+          glyphs += `<text x="${isDouble ? -3 : 0}" y="${beveled ? -1.5 : 0}" text-anchor="middle" dominant-baseline="central" font-family="${fontFamilyAttr}" font-weight="${meta.cssWeight}" font-size="${round(letterSize)}" fill="${textColor}">${tile.letter}</text>`;
         }
-        glyphs += `<text x="${pointInsetRight}" y="${pointInsetBottom}" text-anchor="end" font-family="${fontFamilyAttr}" font-weight="${meta.cssWeight}" font-size="${round(isDouble ? pointSizeDouble : pointSize)}" fill="${stroke}">${ptStr}</text>`;
+        glyphs += `<text x="${pointInsetRight}" y="${pointInsetBottom}" text-anchor="end" font-family="${fontFamilyAttr}" font-weight="${meta.cssWeight}" font-size="${round(isDouble ? pointSizeDouble : pointSize)}" fill="${textColor}">${ptStr}</text>`;
       }
 
       const titleTag = interactive
@@ -688,18 +715,21 @@
     });
 
     // Interior fill
-    const fWhite = document.getElementById("fill-white");
+    const fSolid = document.getElementById("fill-solid");
     const fNone = document.getElementById("fill-none");
-    fWhite.addEventListener("click", () => {
-      state.interior = "white";
-      fWhite.classList.add("active");
+    const fColorWrap = document.getElementById("fill-color-wrap");
+    fSolid.addEventListener("click", () => {
+      state.interior = "solid";
+      fSolid.classList.add("active");
       fNone.classList.remove("active");
+      fColorWrap.classList.remove("disabled");
       render();
     });
     fNone.addEventListener("click", () => {
       state.interior = "none";
       fNone.classList.add("active");
-      fWhite.classList.remove("active");
+      fSolid.classList.remove("active");
+      fColorWrap.classList.add("disabled");
       render();
     });
 
@@ -724,23 +754,51 @@
       });
     });
 
-    // Stroke color & swatches
-    const colorInput = document.getElementById("stroke-color");
-    colorInput.addEventListener("input", () => {
-      state.strokeColor = colorInput.value;
-      document.querySelectorAll(".swatch").forEach((s) =>
-        s.classList.toggle("active", s.getAttribute("data-color").toLowerCase() === state.strokeColor.toLowerCase())
-      );
-      render();
-    });
-    document.querySelectorAll(".swatch").forEach((sw) => {
-      sw.addEventListener("click", () => {
-        const c = sw.getAttribute("data-color");
-        state.strokeColor = c;
-        colorInput.value = c;
-        document.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("active", s === sw));
+    // Color themes & individual edge/text/fill pickers
+    const edgeInput = document.getElementById("edge-color");
+    const textInputColor = document.getElementById("text-color");
+    const fillInput = document.getElementById("fill-color");
+
+    function clearActiveColorTheme() {
+      state.colorTheme = null;
+      document.querySelectorAll("[data-theme]").forEach((t) => t.classList.remove("active"));
+    }
+
+    document.querySelectorAll("[data-theme]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-theme");
+        const theme = COLOR_THEMES[key];
+        if (!theme) return;
+        state.colorTheme = key;
+        Object.assign(state, theme);
+        edgeInput.value = state.edgeColor;
+        textInputColor.value = state.textColor;
+        fillInput.value = state.fillColor;
+        if (state.interior === "none") {
+          state.interior = "solid";
+          fSolid.classList.add("active");
+          fNone.classList.remove("active");
+          fColorWrap.classList.remove("disabled");
+        }
+        document.querySelectorAll("[data-theme]").forEach((t) => t.classList.toggle("active", t === btn));
         render();
       });
+    });
+
+    edgeInput.addEventListener("input", () => {
+      state.edgeColor = edgeInput.value;
+      clearActiveColorTheme();
+      render();
+    });
+    textInputColor.addEventListener("input", () => {
+      state.textColor = textInputColor.value;
+      clearActiveColorTheme();
+      render();
+    });
+    fillInput.addEventListener("input", () => {
+      state.fillColor = fillInput.value;
+      clearActiveColorTheme();
+      render();
     });
 
     // Seed & reroll
