@@ -504,6 +504,17 @@ textarea:focus, select:focus, input[type="text"]:focus {
   border-color: var(--accent-hover);
 }
 
+.btn-dark {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.btn-dark:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
 .btn-ghost {
   background: #f6f6f8;
   border-color: transparent;

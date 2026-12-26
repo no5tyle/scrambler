@@ -87,12 +87,21 @@
     pngScale: 3,
     backdrop: "checker", // "checker" | "light" | "dark"
     preset: "natural", // preset key or null
+    animOrder: "random", // "random" | "ltr"
+    animStyle: "pop", // "pop" | "fade"
+    animStaggerMs: 160,
+    animHoldSec: 2,
+    animLoop: true,
+    animWidth: 1000,
+    animBgMode: "transparent", // "transparent" | "solid"
+    animBgColor: "#ffffff",
   };
 
   const DEFAULT_ACCORDIONS = {
     text: true,
     style: false,
     layout: false,
+    animation: false,
     export: true,
   };
 
@@ -126,6 +135,14 @@
         pngScale: state.pngScale,
         backdrop: state.backdrop,
         preset: state.preset,
+        animOrder: state.animOrder,
+        animStyle: state.animStyle,
+        animStaggerMs: state.animStaggerMs,
+        animHoldSec: state.animHoldSec,
+        animLoop: state.animLoop,
+        animWidth: state.animWidth,
+        animBgMode: state.animBgMode,
+        animBgColor: state.animBgColor,
         overrides: Array.from(state.overrides.entries()),
         accordions: state.accordions,
       };
@@ -219,6 +236,23 @@
         det.open = Boolean(state.accordions[key]);
       }
     });
+
+    // Animation controls
+    document.getElementById("anim-order-random").classList.toggle("active", state.animOrder === "random");
+    document.getElementById("anim-order-ltr").classList.toggle("active", state.animOrder === "ltr");
+    document.getElementById("anim-style-pop").classList.toggle("active", state.animStyle === "pop");
+    document.getElementById("anim-style-fade").classList.toggle("active", state.animStyle === "fade");
+    document.getElementById("anim-stagger").value = String(state.animStaggerMs);
+    document.getElementById("anim-stagger-val").textContent = `${(state.animStaggerMs / 1000).toFixed(2)}s`;
+    document.getElementById("anim-hold").value = String(state.animHoldSec);
+    document.getElementById("anim-hold-val").textContent = `${Number(state.animHoldSec).toFixed(1)}s`;
+    document.getElementById("anim-loop-yes").classList.toggle("active", Boolean(state.animLoop));
+    document.getElementById("anim-loop-no").classList.toggle("active", !state.animLoop);
+    document.getElementById("anim-width").value = String(state.animWidth);
+    document.getElementById("anim-bg-transparent").classList.toggle("active", state.animBgMode === "transparent");
+    document.getElementById("anim-bg-solid").classList.toggle("active", state.animBgMode === "solid");
+    document.getElementById("anim-bg-color").value = state.animBgColor;
+    document.getElementById("anim-bg-color-wrap").classList.toggle("disabled", state.animBgMode === "transparent");
 
     syncSlidersToUI();
   }
@@ -555,7 +589,240 @@
     return { svg, totalTiles, width, height };
   }
 
+  let previewRafId = null;
+  let isEncodingGif = false;
+
+  function easeOutBack(t) {
+    const c1 = 1.65;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  }
+
+  function easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  function buildAnimSchedule(tiles) {
+    const order = tiles.map((_, i) => i);
+    if (state.animOrder === "random") {
+      const rng = mulberry32(hashSeed(`${state.seed || "default"}:reveal`));
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+    }
+    const startDelay = 0.2;
+    const stagger = state.animStaggerMs / 1000;
+    const popDur = state.animStyle === "pop" ? 0.26 : 0.22;
+    const revealStart = new Array(tiles.length).fill(0);
+    order.forEach((tileIdx, step) => {
+      revealStart[tileIdx] = startDelay + step * stagger;
+    });
+    const totalDur = startDelay + Math.max(0, tiles.length - 1) * stagger + popDur + state.animHoldSec;
+    return { revealStart, popDur, totalDur };
+  }
+
+  function applyTileAnimTransform(el, tile, raw) {
+    if (raw <= 0) {
+      el.setAttribute("opacity", "0");
+      return;
+    }
+    const p = Math.min(1, raw);
+    if (state.animStyle === "pop") {
+      const e = easeOutBack(p);
+      const op = Math.min(1, raw * 3.2);
+      const sc = 0.72 + 0.28 * e;
+      const dy = (1 - e) * 16;
+      const rotExtra = (1 - e) * ((tile.index % 2 === 0 ? -1 : 1) * 10);
+      el.setAttribute("opacity", op.toFixed(3));
+      el.setAttribute(
+        "transform",
+        `translate(${round(tile.cx)} ${round(tile.cy + dy)}) rotate(${round(tile.rot + rotExtra)}) scale(${sc.toFixed(3)})`
+      );
+    } else {
+      const e = easeOutCubic(p);
+      const dy = (1 - e) * 12;
+      el.setAttribute("opacity", e.toFixed(3));
+      el.setAttribute(
+        "transform",
+        `translate(${round(tile.cx)} ${round(tile.cy + dy)}) rotate(${round(tile.rot)})`
+      );
+    }
+  }
+
+  function stopPreviewAnimation() {
+    if (previewRafId !== null) {
+      cancelAnimationFrame(previewRafId);
+      previewRafId = null;
+    }
+    const btn = document.getElementById("anim-preview-btn");
+    if (btn) btn.textContent = "Preview";
+  }
+
+  function previewAnimation() {
+    if (previewRafId !== null) {
+      stopPreviewAnimation();
+      render();
+      return;
+    }
+    const { tiles } = computeLayout(state.text);
+    if (!tiles.length) return;
+    const container = document.getElementById("preview-container");
+    const svgEl = container.querySelector("svg");
+    if (!svgEl) return;
+    const tileEls = Array.from(svgEl.querySelectorAll(".tile-node"));
+    if (tileEls.length !== tiles.length) return;
+
+    const { revealStart, popDur, totalDur } = buildAnimSchedule(tiles);
+    const activeDur = totalDur - state.animHoldSec + 0.3;
+    const startTs = performance.now();
+    const btn = document.getElementById("anim-preview-btn");
+    if (btn) btn.textContent = "Stop";
+
+    function tick(now) {
+      const sec = (now - startTs) / 1000;
+      for (let i = 0; i < tiles.length; i++) {
+        applyTileAnimTransform(tileEls[i], tiles[i], (sec - revealStart[i]) / popDur);
+      }
+      if (sec < activeDur) {
+        previewRafId = requestAnimationFrame(tick);
+      } else {
+        stopPreviewAnimation();
+        // Reset tiles cleanly to final state
+        for (let i = 0; i < tiles.length; i++) {
+          applyTileAnimTransform(tileEls[i], tiles[i], 1);
+        }
+      }
+    }
+    previewRafId = requestAnimationFrame(tick);
+  }
+
+  async function renderSvgToCanvas(svgStr, ctx, outW, outH, bgMode, bgColor) {
+    const img = new Image();
+    const svgBlob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+    try {
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = url;
+      });
+      if (bgMode === "solid") {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, outW, outH);
+      } else {
+        ctx.clearRect(0, 0, outW, outH);
+      }
+      ctx.drawImage(img, 0, 0, outW, outH);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function exportGif() {
+    if (isEncodingGif || !lastTileCount) return;
+    isEncodingGif = true;
+    const dlBtn = document.getElementById("dl-gif");
+    const origLabel = dlBtn.textContent;
+    dlBtn.disabled = true;
+    dlBtn.textContent = "Preparing…";
+
+    try {
+      const { GIFEncoder, quantize, applyPalette } = await import("./vendor/gifenc.esm.js");
+      const { svg: baseSvg, width: svgW, height: svgH } = buildSvgString({ outlined: true, interactive: false });
+      const { tiles } = computeLayout(state.text);
+      const { revealStart, popDur, totalDur } = buildAnimSchedule(tiles);
+
+      // Parse base SVG once into a detached SVG DOM node so we can update transforms cheaply
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(baseSvg, "image/svg+xml");
+      const svgRoot = doc.documentElement;
+      const gNodes = Array.from(svgRoot.children).filter((n) => n.tagName.toLowerCase() === "g");
+      const serializer = new XMLSerializer();
+
+      const outW = state.animWidth;
+      const outH = Math.max(120, Math.round((svgH / svgW) * outW));
+      const fps = 20;
+      const delayMs = Math.round(1000 / fps);
+      const activeDur = totalDur - state.animHoldSec;
+      const activeFrames = Math.ceil(activeDur * fps);
+      const holdDelayMs = Math.max(delayMs, Math.round(state.animHoldSec * 1000));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = outW;
+      canvas.height = outH;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+      const gif = GIFEncoder();
+      const transparent = state.animBgMode === "transparent";
+      const totalSteps = activeFrames + 1;
+
+      for (let f = 0; f <= activeFrames; f++) {
+        const isLastHold = f === activeFrames;
+        const sec = isLastHold ? activeDur + 0.01 : f / fps;
+
+        for (let i = 0; i < tiles.length; i++) {
+          applyTileAnimTransform(gNodes[i], tiles[i], isLastHold ? 1 : (sec - revealStart[i]) / popDur);
+        }
+
+        const frameSvg = serializer.serializeToString(svgRoot);
+        await renderSvgToCanvas(frameSvg, ctx, outW, outH, state.animBgMode, state.animBgColor);
+        const rgba = ctx.getImageData(0, 0, outW, outH).data;
+        const frameDelay = isLastHold ? holdDelayMs : delayMs;
+
+        if (transparent) {
+          let palette = quantize(rgba, 64, {
+            format: "rgba4444",
+            oneBitAlpha: true,
+            clearAlpha: true,
+            clearAlphaThreshold: 127,
+          });
+          if (palette.length < 2) {
+            palette = [[0, 0, 0, 0], [0, 0, 0, 255]];
+          }
+          const index = applyPalette(rgba, palette, "rgba4444");
+          const tIdx = palette.findIndex((c) => c[3] === 0);
+          gif.writeFrame(index, outW, outH, {
+            palette,
+            delay: frameDelay,
+            transparent: tIdx >= 0,
+            transparentIndex: Math.max(0, tIdx),
+            dispose: 2,
+            repeat: state.animLoop ? 0 : -1,
+          });
+        } else {
+          const palette = quantize(rgba, 64, { format: "rgb565" });
+          const index = applyPalette(rgba, palette, "rgb565");
+          gif.writeFrame(index, outW, outH, {
+            palette,
+            delay: frameDelay,
+            repeat: state.animLoop ? 0 : -1,
+          });
+        }
+
+        const pct = Math.round(((f + 1) / totalSteps) * 100);
+        dlBtn.textContent = `Encoding ${pct}%`;
+        if (f % 3 === 0) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      gif.finish();
+      const blob = new Blob([gif.bytesView()], { type: "image/gif" });
+      triggerDownload(blob, getExportFilename("gif"));
+      showToast(`Downloaded GIF (${Math.round(blob.size / 1024)} KB)`);
+    } catch (err) {
+      console.error(err);
+      showToast("GIF export failed — check console");
+    } finally {
+      isEncodingGif = false;
+      dlBtn.disabled = false;
+      dlBtn.textContent = origLabel;
+    }
+  }
+
   function render() {
+    stopPreviewAnimation();
     const container = document.getElementById("preview-container");
     const { svg, totalTiles } = buildSvgString({ outlined: true, interactive: true });
     container.innerHTML = svg;
@@ -892,6 +1159,99 @@
       render();
       showToast("Reset to default settings");
     });
+
+    // Animation controls
+    const aoRand = document.getElementById("anim-order-random");
+    const aoLtr = document.getElementById("anim-order-ltr");
+    aoRand.addEventListener("click", () => {
+      state.animOrder = "random";
+      aoRand.classList.add("active");
+      aoLtr.classList.remove("active");
+      saveSettings();
+    });
+    aoLtr.addEventListener("click", () => {
+      state.animOrder = "ltr";
+      aoLtr.classList.add("active");
+      aoRand.classList.remove("active");
+      saveSettings();
+    });
+
+    const asPop = document.getElementById("anim-style-pop");
+    const asFade = document.getElementById("anim-style-fade");
+    asPop.addEventListener("click", () => {
+      state.animStyle = "pop";
+      asPop.classList.add("active");
+      asFade.classList.remove("active");
+      saveSettings();
+    });
+    asFade.addEventListener("click", () => {
+      state.animStyle = "fade";
+      asFade.classList.add("active");
+      asPop.classList.remove("active");
+      saveSettings();
+    });
+
+    const animStagger = document.getElementById("anim-stagger");
+    const animStaggerVal = document.getElementById("anim-stagger-val");
+    animStagger.addEventListener("input", () => {
+      state.animStaggerMs = Number(animStagger.value);
+      animStaggerVal.textContent = `${(state.animStaggerMs / 1000).toFixed(2)}s`;
+      saveSettings();
+    });
+
+    const animHold = document.getElementById("anim-hold");
+    const animHoldVal = document.getElementById("anim-hold-val");
+    animHold.addEventListener("input", () => {
+      state.animHoldSec = Number(animHold.value);
+      animHoldVal.textContent = `${state.animHoldSec.toFixed(1)}s`;
+      saveSettings();
+    });
+
+    const alYes = document.getElementById("anim-loop-yes");
+    const alNo = document.getElementById("anim-loop-no");
+    alYes.addEventListener("click", () => {
+      state.animLoop = true;
+      alYes.classList.add("active");
+      alNo.classList.remove("active");
+      saveSettings();
+    });
+    alNo.addEventListener("click", () => {
+      state.animLoop = false;
+      alNo.classList.add("active");
+      alYes.classList.remove("active");
+      saveSettings();
+    });
+
+    document.getElementById("anim-width").addEventListener("change", (e) => {
+      state.animWidth = Number(e.target.value);
+      saveSettings();
+    });
+
+    const abTrans = document.getElementById("anim-bg-transparent");
+    const abSolid = document.getElementById("anim-bg-solid");
+    const abColorWrap = document.getElementById("anim-bg-color-wrap");
+    abTrans.addEventListener("click", () => {
+      state.animBgMode = "transparent";
+      abTrans.classList.add("active");
+      abSolid.classList.remove("active");
+      abColorWrap.classList.add("disabled");
+      saveSettings();
+    });
+    abSolid.addEventListener("click", () => {
+      state.animBgMode = "solid";
+      abSolid.classList.add("active");
+      abTrans.classList.remove("active");
+      abColorWrap.classList.remove("disabled");
+      saveSettings();
+    });
+
+    document.getElementById("anim-bg-color").addEventListener("input", (e) => {
+      state.animBgColor = e.target.value;
+      saveSettings();
+    });
+
+    document.getElementById("anim-preview-btn").addEventListener("click", previewAnimation);
+    document.getElementById("dl-gif").addEventListener("click", exportGif);
 
     // Exports
     document.getElementById("dl-svg-outlined").addEventListener("click", () => {
