@@ -1,0 +1,736 @@
+(() => {
+  "use strict";
+
+  const TILE_SIZE = 100;
+
+  const POINTS = {
+    A: 1, B: 3, C: 3, D: 2, E: 1, F: 4, G: 2, H: 4, I: 1, J: 8,
+    K: 5, L: 1, M: 3, N: 1, O: 1, P: 3, Q: 10, R: 1, S: 1, T: 1,
+    U: 1, V: 4, W: 4, X: 8, Y: 4, Z: 10,
+  };
+
+  const FONTS = {
+    montserrat: {
+      label: "Montserrat",
+      file: "fonts/montserrat-semibold.ttf",
+      cssFamily: "TileMontserrat, Montserrat, sans-serif",
+      cssWeight: "600",
+      letterScale: 0.56,
+      pointScale: 0.21,
+      pointScaleDouble: 0.175,
+    },
+    dmsans: {
+      label: "DM Sans",
+      file: "fonts/dm-sans-semibold.ttf",
+      cssFamily: "TileDMSans, 'DM Sans', sans-serif",
+      cssWeight: "600",
+      letterScale: 0.58,
+      pointScale: 0.215,
+      pointScaleDouble: 0.18,
+    },
+    oswald: {
+      label: "Oswald",
+      file: "fonts/oswald-medium.ttf",
+      cssFamily: "TileOswald, Oswald, sans-serif",
+      cssWeight: "500",
+      letterScale: 0.62,
+      pointScale: 0.23,
+      pointScaleDouble: 0.195,
+    },
+    rubik: {
+      label: "Rubik",
+      file: "fonts/rubik-semibold.ttf",
+      cssFamily: "TileRubik, Rubik, sans-serif",
+      cssWeight: "600",
+      letterScale: 0.56,
+      pointScale: 0.21,
+      pointScaleDouble: 0.175,
+    },
+  };
+
+  const PRESETS = {
+    flat: { heightJitter: 0, rotationJitter: 0, tileGap: 8, wordGap: 44, lineGap: 20 },
+    subtle: { heightJitter: 3, rotationJitter: 1.5, tileGap: 8, wordGap: 44, lineGap: 20 },
+    natural: { heightJitter: 8, rotationJitter: 4.5, tileGap: 7, wordGap: 44, lineGap: 22 },
+    messy: { heightJitter: 16, rotationJitter: 9.5, tileGap: 5, wordGap: 42, lineGap: 28 },
+  };
+
+  const state = {
+    text: "CITY\nSCRAMBLE",
+    mode: "filled", // "filled" | "hidden"
+    tileStyle: "flat", // "flat" | "beveled"
+    interior: "white", // "white" | "none"
+    fontKey: "montserrat",
+    align: "center", // "left" | "center" | "right"
+    strokeColor: "#111111",
+    seed: "city-scramble",
+    heightJitter: 8,
+    rotationJitter: 4.5,
+    tileGap: 7,
+    wordGap: 44,
+    lineGap: 22,
+    strokeWidth: 3,
+    cornerRadius: 8,
+    pngScale: 3,
+    overrides: new Map(), // tileIndex -> boolean (true = show, false = hide)
+  };
+
+  const fontCache = new Map();
+  let lastTileCount = 0;
+
+  // Deterministic PRNG from string seed
+  function hashSeed(str) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  async function loadFont(key) {
+    if (fontCache.has(key)) return fontCache.get(key);
+    const meta = FONTS[key];
+    setFontStatus(`Loading ${meta.label}…`);
+    const res = await fetch(meta.file);
+    if (!res.ok) throw new Error(`Failed to load ${meta.file}`);
+    const buffer = await res.arrayBuffer();
+    const font = window.opentype.parse(buffer);
+    fontCache.set(key, font);
+    setFontStatus(`${meta.label} ready`);
+    return font;
+  }
+
+  function setFontStatus(msg) {
+    const el = document.getElementById("font-status");
+    if (el) el.textContent = msg;
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove("show"), 2000);
+  }
+
+  function parseLines(text) {
+    const rawLines = text.toUpperCase().split(/\r?\n/);
+    const lines = [];
+    let tileIndex = 0;
+
+    for (const rawLine of rawLines) {
+      const tokens = [];
+      const words = rawLine.trim().split(/\s+/).filter(Boolean);
+      words.forEach((word, wIdx) => {
+        const letters = word.replace(/[^A-Z]/g, "").split("");
+        if (!letters.length) return;
+        if (tokens.length > 0 && wIdx > 0) {
+          tokens.push({ type: "space" });
+        }
+        for (const ch of letters) {
+          tokens.push({
+            type: "tile",
+            letter: ch,
+            points: POINTS[ch] || 0,
+            index: tileIndex++,
+          });
+        }
+      });
+      if (tokens.length > 0) {
+        lines.push(tokens);
+      }
+    }
+    return { lines, totalTiles: tileIndex };
+  }
+
+  function isTileVisible(index) {
+    if (state.overrides.has(index)) {
+      return state.overrides.get(index);
+    }
+    return state.mode === "filled";
+  }
+
+  function computeLayout(text) {
+    const { lines, totalTiles } = parseLines(text);
+    const rng = mulberry32(hashSeed(String(state.seed || "default")));
+    const lineData = [];
+
+    let maxLineWidth = 0;
+
+    for (const tokens of lines) {
+      let x = 0;
+      const items = [];
+
+      tokens.forEach((tok, idx) => {
+        if (tok.type === "space") {
+          x += state.wordGap;
+          return;
+        }
+        const prev = tokens[idx - 1];
+        if (prev && prev.type === "tile") {
+          x += state.tileGap;
+        }
+
+        const dy = (rng() * 2 - 1) * state.heightJitter;
+        const dx = (rng() * 2 - 1) * Math.min(state.heightJitter * 0.25, 3);
+        const rot = (rng() * 2 - 1) * state.rotationJitter;
+
+        items.push({
+          ...tok,
+          cx: x + TILE_SIZE / 2 + dx,
+          cy: TILE_SIZE / 2 + dy,
+          rot,
+          visible: isTileVisible(tok.index),
+        });
+        x += TILE_SIZE;
+      });
+
+      maxLineWidth = Math.max(maxLineWidth, x);
+      lineData.push({ width: x, items });
+    }
+
+    const totalHeight =
+      lineData.length > 0
+        ? lineData.length * TILE_SIZE + (lineData.length - 1) * state.lineGap
+        : TILE_SIZE;
+
+    const pad = Math.ceil(
+      24 + state.heightJitter + state.strokeWidth + Math.abs(Math.sin((state.rotationJitter * Math.PI) / 180)) * TILE_SIZE * 0.45
+    );
+
+    const tiles = [];
+    lineData.forEach((line, rowIdx) => {
+      let offsetX = 0;
+      if (state.align === "center") {
+        offsetX = (maxLineWidth - line.width) / 2;
+      } else if (state.align === "right") {
+        offsetX = maxLineWidth - line.width;
+      }
+      const offsetY = rowIdx * (TILE_SIZE + state.lineGap);
+
+      for (const item of line.items) {
+        tiles.push({
+          ...item,
+          cx: pad + offsetX + item.cx,
+          cy: pad + offsetY + item.cy,
+        });
+      }
+    });
+
+    const width = Math.max(220, Math.ceil(maxLineWidth + pad * 2));
+    const height = Math.max(140, Math.ceil(totalHeight + pad * 2));
+
+    return { tiles, totalTiles, width, height };
+  }
+
+  function escapeXml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function round(n) {
+    return Number(n.toFixed(2));
+  }
+
+  function buildTileFrameSvg(fill, stroke, sw, r, beveled) {
+    const half = TILE_SIZE / 2;
+    const x = -half;
+    const y = -half;
+    const parts = [];
+
+    if (beveled) {
+      const inset = 6.5;
+      const ir = Math.max(0, r - 2.5);
+      const innerSw = Math.max(0.8, sw * 0.55);
+      parts.push(
+        `<rect class="tile-outer" x="${x}" y="${y}" width="${TILE_SIZE}" height="${TILE_SIZE}" rx="${r}" ry="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>`
+      );
+      parts.push(
+        `<rect x="${round(x + inset)}" y="${round(y + inset - 1.5)}" width="${round(TILE_SIZE - inset * 2)}" height="${round(TILE_SIZE - inset * 2)}" rx="${round(ir)}" ry="${round(ir)}" fill="none" stroke="${stroke}" stroke-width="${round(innerSw)}" stroke-linejoin="round" opacity="0.62"/>`
+      );
+      // Subtle top-down chamfer corner ticks
+      const cOff = Math.max(1.5, r * 0.3);
+      const corners = [
+        [x + cOff, y + cOff, x + inset + cOff * 0.65, y + inset - 1.5 + cOff * 0.65],
+        [x + TILE_SIZE - cOff, y + cOff, x + TILE_SIZE - inset - cOff * 0.65, y + inset - 1.5 + cOff * 0.65],
+        [x + cOff, y + TILE_SIZE - cOff, x + inset + cOff * 0.65, y + TILE_SIZE - inset - 1.5 - cOff * 0.65],
+        [x + TILE_SIZE - cOff, y + TILE_SIZE - cOff, x + TILE_SIZE - inset - cOff * 0.65, y + TILE_SIZE - inset - 1.5 - cOff * 0.65],
+      ];
+      for (const [x1, y1, x2, y2] of corners) {
+        parts.push(
+          `<line x1="${round(x1)}" y1="${round(y1)}" x2="${round(x2)}" y2="${round(y2)}" stroke="${stroke}" stroke-width="${round(innerSw)}" stroke-linecap="round" opacity="0.4"/>`
+        );
+      }
+    } else {
+      parts.push(
+        `<rect class="tile-outer" x="${x}" y="${y}" width="${TILE_SIZE}" height="${TILE_SIZE}" rx="${r}" ry="${r}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"/>`
+      );
+    }
+    return parts.join("");
+  }
+
+  function getGlyphPathD(font, text, size, targetX, targetY, anchor = "center") {
+    const rawPath = font.getPath(text, 0, 0, size);
+    const bbox = rawPath.getBoundingBox();
+    const w = bbox.x2 - bbox.x1;
+
+    let dx = 0;
+    if (anchor === "center") {
+      dx = targetX - (bbox.x1 + w / 2);
+    } else if (anchor === "right") {
+      dx = targetX - bbox.x2;
+    }
+
+    const shifted = font.getPath(text, dx, targetY, size);
+    return shifted.toPathData(2);
+  }
+
+  function getCapMetrics(font, size) {
+    const p = font.getPath("H", 0, 0, size);
+    const b = p.getBoundingBox();
+    return {
+      capHeight: b.y2 - b.y1,
+      top: b.y1,
+      bottom: b.y2,
+    };
+  }
+
+  function buildSvgString({ outlined = true, interactive = false } = {}) {
+    const { tiles, totalTiles, width, height } = computeLayout(state.text);
+    const meta = FONTS[state.fontKey];
+    const font = fontCache.get(state.fontKey);
+    const stroke = state.strokeColor;
+    const fill = state.interior === "white" ? "#ffffff" : "none";
+    const sw = state.strokeWidth;
+    const r = state.cornerRadius;
+    const beveled = state.tileStyle === "beveled";
+
+    const useOutlined = outlined && !!font;
+    let letterBaselineY = 0;
+    let pointBaselineY = 0;
+    let pointBaselineDoubleY = 0;
+    const letterSize = TILE_SIZE * meta.letterScale;
+    const pointSize = TILE_SIZE * meta.pointScale;
+    const pointSizeDouble = TILE_SIZE * meta.pointScaleDouble;
+    const pointInsetRight = beveled ? 36 : 39;
+    const pointInsetBottom = beveled ? 34.5 : 37.5;
+    const letterCenterShiftY = beveled ? -3.5 : -2;
+
+    if (useOutlined) {
+      const lm = getCapMetrics(font, letterSize);
+      letterBaselineY = letterCenterShiftY - (lm.top + lm.bottom) / 2;
+
+      const pm = getCapMetrics(font, pointSize);
+      pointBaselineY = pointInsetBottom - pm.bottom;
+
+      const pm2 = getCapMetrics(font, pointSizeDouble);
+      pointBaselineDoubleY = pointInsetBottom - pm2.bottom;
+    }
+
+    const tileGroups = tiles.map((tile) => {
+      const attrs = interactive
+        ? `class="tile-node" data-tile-index="${tile.index}"`
+        : "";
+      const transform = `translate(${round(tile.cx)} ${round(tile.cy)}) rotate(${round(tile.rot)})`;
+      const frame = buildTileFrameSvg(fill, stroke, sw, r, beveled);
+
+      const ptStr = String(tile.points);
+      const isDouble = ptStr.length > 1;
+      let glyphs = "";
+
+      if (useOutlined) {
+        if (tile.visible) {
+          const dLetter = getGlyphPathD(
+            font,
+            tile.letter,
+            letterSize,
+            isDouble ? -3 : 0,
+            letterBaselineY,
+            "center"
+          );
+          glyphs += `<path d="${dLetter}" fill="${stroke}"/>`;
+        }
+        const dPoint = getGlyphPathD(
+          font,
+          ptStr,
+          isDouble ? pointSizeDouble : pointSize,
+          pointInsetRight,
+          isDouble ? pointBaselineDoubleY : pointBaselineY,
+          "right"
+        );
+        glyphs += `<path d="${dPoint}" fill="${stroke}"/>`;
+      } else {
+        const fontFamilyAttr = escapeXml(meta.cssFamily);
+        if (tile.visible) {
+          glyphs += `<text x="${isDouble ? -3 : 0}" y="${beveled ? -1.5 : 0}" text-anchor="middle" dominant-baseline="central" font-family="${fontFamilyAttr}" font-weight="${meta.cssWeight}" font-size="${round(letterSize)}" fill="${stroke}">${tile.letter}</text>`;
+        }
+        glyphs += `<text x="${pointInsetRight}" y="${pointInsetBottom}" text-anchor="end" font-family="${fontFamilyAttr}" font-weight="${meta.cssWeight}" font-size="${round(isDouble ? pointSizeDouble : pointSize)}" fill="${stroke}">${ptStr}</text>`;
+      }
+
+      const titleTag = interactive
+        ? `<title>${tile.letter} (${tile.points} pt${tile.points === 1 ? "" : "s"}) — click to ${tile.visible ? "hide" : "reveal"}</title>`
+        : "";
+
+      return `<g ${attrs} transform="${transform}">${titleTag}${frame}${glyphs}</g>`;
+    });
+
+    const svg = [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+      ...tileGroups,
+      `</svg>`,
+    ].join("\n");
+
+    return { svg, totalTiles, width, height };
+  }
+
+  function render() {
+    const container = document.getElementById("preview-container");
+    const { svg, totalTiles } = buildSvgString({ outlined: true, interactive: true });
+    container.innerHTML = svg;
+
+    lastTileCount = totalTiles;
+    const countEl = document.getElementById("tile-count");
+    if (countEl) {
+      countEl.textContent = `${totalTiles} tile${totalTiles === 1 ? "" : "s"}`;
+    }
+
+    const resetBtn = document.getElementById("reset-overrides");
+    const statusEl = document.getElementById("override-status");
+    const hasOverrides = state.overrides.size > 0;
+    if (resetBtn) resetBtn.hidden = !hasOverrides;
+    if (statusEl) {
+      statusEl.textContent = hasOverrides
+        ? `${state.overrides.size} custom clue${state.overrides.size === 1 ? "" : "s"} toggled. Click tiles to change.`
+        : "Click any tile in the preview to toggle its letter as a clue.";
+    }
+
+    // Bind click handler on each tile for clue toggling
+    container.querySelectorAll(".tile-node").forEach((node) => {
+      node.addEventListener("click", () => {
+        const idx = Number(node.getAttribute("data-tile-index"));
+        const currentlyVisible = isTileVisible(idx);
+        const defaultVisible = state.mode === "filled";
+        const next = !currentlyVisible;
+        if (next === defaultVisible) {
+          state.overrides.delete(idx);
+        } else {
+          state.overrides.set(idx, next);
+        }
+        render();
+      });
+    });
+  }
+
+  function getExportFilename(ext, suffix = "") {
+    const slug = (state.text || "scrambler")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "scrambler";
+    const modeTag = state.mode === "hidden" ? "-blank" : "";
+    return `${slug}${modeTag}${suffix}.${ext}`;
+  }
+
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function renderPngBlob(scale) {
+    const { svg, width, height } = buildSvgString({ outlined: true, interactive: false });
+    const img = new Image();
+    const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(svgBlob);
+
+    try {
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = url;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      return await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  function syncSlidersToUI() {
+    const map = [
+      ["height-jitter", state.heightJitter, ""],
+      ["rotation-jitter", state.rotationJitter, "°"],
+      ["tile-gap", state.tileGap, ""],
+      ["word-gap", state.wordGap, ""],
+      ["line-gap", state.lineGap, ""],
+      ["stroke-width", state.strokeWidth, ""],
+      ["corner-radius", state.cornerRadius, ""],
+    ];
+    for (const [id, val, suffix] of map) {
+      const input = document.getElementById(id);
+      const out = document.getElementById(`${id}-val`);
+      if (input) input.value = val;
+      if (out) out.textContent = `${val}${suffix}`;
+    }
+  }
+
+  function clearActivePreset() {
+    document.querySelectorAll("[data-preset]").forEach((b) => b.classList.remove("active"));
+  }
+
+  function bindUI() {
+    const textInput = document.getElementById("text-input");
+    textInput.addEventListener("input", () => {
+      state.text = textInput.value;
+      render();
+    });
+
+    // Mode filled / hidden
+    const btnFilled = document.getElementById("mode-filled");
+    const btnHidden = document.getElementById("mode-hidden");
+    btnFilled.addEventListener("click", () => {
+      state.mode = "filled";
+      state.overrides.clear();
+      btnFilled.classList.add("active");
+      btnHidden.classList.remove("active");
+      render();
+    });
+    btnHidden.addEventListener("click", () => {
+      state.mode = "hidden";
+      state.overrides.clear();
+      btnHidden.classList.add("active");
+      btnFilled.classList.remove("active");
+      render();
+    });
+
+    document.getElementById("reset-overrides").addEventListener("click", () => {
+      state.overrides.clear();
+      render();
+    });
+
+    // Presets
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const key = btn.getAttribute("data-preset");
+        const p = PRESETS[key];
+        if (!p) return;
+        Object.assign(state, p);
+        syncSlidersToUI();
+        document.querySelectorAll("[data-preset]").forEach((b) => b.classList.toggle("active", b === btn));
+        render();
+      });
+    });
+
+    // Style flat / beveled
+    const sFlat = document.getElementById("style-flat");
+    const sBev = document.getElementById("style-beveled");
+    sFlat.addEventListener("click", () => {
+      state.tileStyle = "flat";
+      sFlat.classList.add("active");
+      sBev.classList.remove("active");
+      render();
+    });
+    sBev.addEventListener("click", () => {
+      state.tileStyle = "beveled";
+      sBev.classList.add("active");
+      sFlat.classList.remove("active");
+      render();
+    });
+
+    // Interior fill
+    const fWhite = document.getElementById("fill-white");
+    const fNone = document.getElementById("fill-none");
+    fWhite.addEventListener("click", () => {
+      state.interior = "white";
+      fWhite.classList.add("active");
+      fNone.classList.remove("active");
+      render();
+    });
+    fNone.addEventListener("click", () => {
+      state.interior = "none";
+      fNone.classList.add("active");
+      fWhite.classList.remove("active");
+      render();
+    });
+
+    // Font picker
+    document.getElementById("font-select").addEventListener("change", async (e) => {
+      state.fontKey = e.target.value;
+      try {
+        await loadFont(state.fontKey);
+      } catch (err) {
+        setFontStatus("Font load failed");
+        console.error(err);
+      }
+      render();
+    });
+
+    // Alignment
+    document.querySelectorAll("[data-align]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.align = btn.getAttribute("data-align");
+        document.querySelectorAll("[data-align]").forEach((b) => b.classList.toggle("active", b === btn));
+        render();
+      });
+    });
+
+    // Stroke color & swatches
+    const colorInput = document.getElementById("stroke-color");
+    colorInput.addEventListener("input", () => {
+      state.strokeColor = colorInput.value;
+      document.querySelectorAll(".swatch").forEach((s) =>
+        s.classList.toggle("active", s.getAttribute("data-color").toLowerCase() === state.strokeColor.toLowerCase())
+      );
+      render();
+    });
+    document.querySelectorAll(".swatch").forEach((sw) => {
+      sw.addEventListener("click", () => {
+        const c = sw.getAttribute("data-color");
+        state.strokeColor = c;
+        colorInput.value = c;
+        document.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("active", s === sw));
+        render();
+      });
+    });
+
+    // Seed & reroll
+    const seedInput = document.getElementById("seed-input");
+    seedInput.addEventListener("input", () => {
+      state.seed = seedInput.value;
+      render();
+    });
+    document.getElementById("reroll-btn").addEventListener("click", () => {
+      const nextSeed = Math.random().toString(36).slice(2, 8);
+      state.seed = nextSeed;
+      seedInput.value = nextSeed;
+      render();
+    });
+
+    // Sliders
+    const sliderBindings = [
+      ["height-jitter", "heightJitter", "", true],
+      ["rotation-jitter", "rotationJitter", "°", true],
+      ["tile-gap", "tileGap", "", true],
+      ["word-gap", "wordGap", "", true],
+      ["line-gap", "lineGap", "", true],
+      ["stroke-width", "strokeWidth", "", false],
+      ["corner-radius", "cornerRadius", "", false],
+    ];
+    for (const [id, prop, suffix, resetsPreset] of sliderBindings) {
+      const el = document.getElementById(id);
+      const out = document.getElementById(`${id}-val`);
+      el.addEventListener("input", () => {
+        state[prop] = Number(el.value);
+        out.textContent = `${state[prop]}${suffix}`;
+        if (resetsPreset) clearActivePreset();
+        render();
+      });
+    }
+
+    // PNG scale
+    document.getElementById("png-scale").addEventListener("change", (e) => {
+      state.pngScale = Number(e.target.value);
+    });
+
+    // Preview background toggle
+    const canvasWrap = document.getElementById("canvas-wrap");
+    document.querySelectorAll("[data-bg]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const bg = btn.getAttribute("data-bg");
+        canvasWrap.classList.remove("bg-checker", "bg-light", "bg-dark");
+        canvasWrap.classList.add(`bg-${bg}`);
+        document.querySelectorAll("[data-bg]").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    // Exports
+    document.getElementById("dl-svg-outlined").addEventListener("click", () => {
+      if (!lastTileCount) return;
+      const { svg } = buildSvgString({ outlined: true, interactive: false });
+      triggerDownload(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), getExportFilename("svg"));
+      showToast("Downloaded outlined SVG");
+    });
+
+    document.getElementById("dl-svg-text").addEventListener("click", () => {
+      if (!lastTileCount) return;
+      const { svg } = buildSvgString({ outlined: false, interactive: false });
+      triggerDownload(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), getExportFilename("svg", "-editable"));
+      showToast("Downloaded editable SVG");
+    });
+
+    document.getElementById("dl-png").addEventListener("click", async () => {
+      if (!lastTileCount) return;
+      const blob = await renderPngBlob(state.pngScale);
+      if (blob) {
+        triggerDownload(blob, getExportFilename("png", `@${state.pngScale}x`));
+        showToast(`Downloaded ${state.pngScale}× transparent PNG`);
+      }
+    });
+
+    document.getElementById("copy-png").addEventListener("click", async () => {
+      if (!lastTileCount) return;
+      try {
+        const blob = await renderPngBlob(state.pngScale);
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        showToast("Copied PNG to clipboard");
+      } catch (err) {
+        console.error(err);
+        showToast("Clipboard image copy not supported here");
+      }
+    });
+
+    document.getElementById("copy-svg").addEventListener("click", async () => {
+      if (!lastTileCount) return;
+      try {
+        const { svg } = buildSvgString({ outlined: true, interactive: false });
+        await navigator.clipboard.writeText(svg);
+        showToast("Copied outlined SVG markup");
+      } catch (err) {
+        console.error(err);
+        showToast("Could not copy SVG markup");
+      }
+    });
+  }
+
+  async function init() {
+    bindUI();
+    syncSlidersToUI();
+    render();
+    try {
+      await loadFont(state.fontKey);
+      render();
+    } catch (err) {
+      setFontStatus("Using fallback font");
+      console.error(err);
+    }
+  }
+
+  init();
+})();

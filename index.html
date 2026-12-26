@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scrambler — Line Art Tile Generator</title>
+  <meta name="description" content="Generate accurate line-art Scrabble-style tiles with natural jitter, hidden-letter mode, vector SVG (outlined or editable), and transparent PNG exports." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-label="Controls">
+      <header class="brand">
+        <div class="brand-mark" aria-hidden="true">S<span>1</span></div>
+        <div>
+          <h1>Scrambler</h1>
+          <p class="subtitle">Line-art tile generator</p>
+        </div>
+      </header>
+
+      <section class="panel">
+        <label class="field-label" for="text-input">Text</label>
+        <textarea id="text-input" rows="3" spellcheck="false" placeholder="Type words or clues...">CITY
+SCRAMBLE</textarea>
+        <p class="hint">Spaces add word gaps. Line breaks start a new row.</p>
+
+        <div class="row-between mt-sm">
+          <div class="segmented" role="group" aria-label="Letter visibility">
+            <button type="button" id="mode-filled" class="seg-btn active">Filled</button>
+            <button type="button" id="mode-hidden" class="seg-btn">Hidden</button>
+          </div>
+          <button type="button" id="reset-overrides" class="btn-link" hidden>Reset clues</button>
+        </div>
+        <p class="hint mt-xs" id="override-status">Click any tile in the preview to toggle its letter as a clue.</p>
+      </section>
+
+      <section class="panel">
+        <div class="field-label">Presets</div>
+        <div class="preset-grid" role="group" aria-label="Layout presets">
+          <button type="button" class="chip" data-preset="flat">Flat grid</button>
+          <button type="button" class="chip" data-preset="subtle">Subtle</button>
+          <button type="button" class="chip active" data-preset="natural">Natural</button>
+          <button type="button" class="chip" data-preset="messy">Messy</button>
+        </div>
+
+        <div class="grid-2 mt-sm">
+          <div>
+            <span class="field-label">Tile style</span>
+            <div class="segmented full" role="group" aria-label="Tile style">
+              <button type="button" id="style-flat" class="seg-btn active">Flat</button>
+              <button type="button" id="style-beveled" class="seg-btn">Beveled</button>
+            </div>
+          </div>
+          <div>
+            <span class="field-label">Interior</span>
+            <div class="segmented full" role="group" aria-label="Tile interior fill">
+              <button type="button" id="fill-white" class="seg-btn active">White</button>
+              <button type="button" id="fill-none" class="seg-btn">Clear</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2 mt-sm">
+          <div>
+            <label class="field-label" for="font-select">Font</label>
+            <select id="font-select">
+              <option value="montserrat">Montserrat</option>
+              <option value="dmsans">DM Sans</option>
+              <option value="oswald">Oswald (Condensed)</option>
+              <option value="rubik">Rubik (Rounded)</option>
+            </select>
+          </div>
+          <div>
+            <span class="field-label">Alignment</span>
+            <div class="segmented full" role="group" aria-label="Line alignment">
+              <button type="button" class="seg-btn" data-align="left" title="Align left">Left</button>
+              <button type="button" class="seg-btn active" data-align="center" title="Align center">Center</button>
+              <button type="button" class="seg-btn" data-align="right" title="Align right">Right</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-sm">
+          <span class="field-label">Ink color</span>
+          <div class="color-row">
+            <input type="color" id="stroke-color" value="#111111" aria-label="Stroke color" />
+            <div class="swatches">
+              <button type="button" class="swatch active" data-color="#111111" style="background:#111111" title="Black"></button>
+              <button type="button" class="swatch" data-color="#374151" style="background:#374151" title="Charcoal"></button>
+              <button type="button" class="swatch" data-color="#4e2a84" style="background:#4e2a84" title="Scouts Purple"></button>
+              <button type="button" class="swatch" data-color="#1b365d" style="background:#1b365d" title="Navy"></button>
+              <button type="button" class="swatch" data-color="#1e5631" style="background:#1e5631" title="Forest"></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="row-between">
+          <span class="field-label mb-0">Layout &amp; Jitter</span>
+          <div class="seed-group">
+            <label for="seed-input" class="sr-only">Seed</label>
+            <input type="text" id="seed-input" value="city-scramble" aria-label="Layout seed" />
+            <button type="button" id="reroll-btn" class="btn-icon" title="Re-roll layout" aria-label="Re-roll layout">↻</button>
+          </div>
+        </div>
+
+        <div class="sliders mt-sm">
+          <label class="slider-row">
+            <span>Height jitter</span>
+            <input type="range" id="height-jitter" min="0" max="24" step="1" value="8" />
+            <output id="height-jitter-val">8</output>
+          </label>
+          <label class="slider-row">
+            <span>Rotation (±°)</span>
+            <input type="range" id="rotation-jitter" min="0" max="15" step="0.5" value="4.5" />
+            <output id="rotation-jitter-val">4.5°</output>
+          </label>
+          <label class="slider-row">
+            <span>Tile gap</span>
+            <input type="range" id="tile-gap" min="-4" max="28" step="1" value="7" />
+            <output id="tile-gap-val">7</output>
+          </label>
+          <label class="slider-row">
+            <span>Word gap</span>
+            <input type="range" id="word-gap" min="16" max="90" step="2" value="44" />
+            <output id="word-gap-val">44</output>
+          </label>
+          <label class="slider-row">
+            <span>Line gap</span>
+            <input type="range" id="line-gap" min="4" max="64" step="2" value="22" />
+            <output id="line-gap-val">22</output>
+          </label>
+          <label class="slider-row">
+            <span>Stroke weight</span>
+            <input type="range" id="stroke-width" min="1" max="8" step="0.5" value="3" />
+            <output id="stroke-width-val">3</output>
+          </label>
+          <label class="slider-row">
+            <span>Corner radius</span>
+            <input type="range" id="corner-radius" min="0" max="20" step="1" value="8" />
+            <output id="corner-radius-val">8</output>
+          </label>
+        </div>
+      </section>
+
+      <section class="panel export-panel">
+        <div class="row-between mb-xs">
+          <span class="field-label mb-0">Export</span>
+          <label class="scale-label">
+            PNG
+            <select id="png-scale" aria-label="PNG export scale">
+              <option value="2">2×</option>
+              <option value="3" selected>3×</option>
+              <option value="4">4×</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="export-grid">
+          <button type="button" id="dl-svg-outlined" class="btn btn-primary">Download SVG (Outlined)</button>
+          <button type="button" id="dl-svg-text" class="btn">Download SVG (Editable)</button>
+          <button type="button" id="dl-png" class="btn">Download PNG</button>
+          <button type="button" id="copy-png" class="btn">Copy PNG</button>
+        </div>
+        <button type="button" id="copy-svg" class="btn btn-ghost full mt-xs">Copy SVG markup (outlined)</button>
+      </section>
+    </aside>
+
+    <main class="stage">
+      <div class="stage-bar">
+        <div class="meta">
+          <span id="tile-count">0 tiles</span>
+          <span class="dot">·</span>
+          <span id="font-status">Loading font…</span>
+        </div>
+        <div class="segmented" role="group" aria-label="Preview backdrop">
+          <button type="button" class="seg-btn active" data-bg="checker">Grid</button>
+          <button type="button" class="seg-btn" data-bg="light">Light</button>
+          <button type="button" class="seg-btn" data-bg="dark">Dark</button>
+        </div>
+      </div>
+
+      <div class="canvas-wrap bg-checker" id="canvas-wrap">
+        <div class="preview-inner" id="preview-container"></div>
+      </div>
+
+      <footer class="stage-footer">
+        <span>Standard English letter values (A–Z). Fonts bundled locally for offline &amp; path-outlined SVG export.</span>
+      </footer>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="vendor/opentype.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
