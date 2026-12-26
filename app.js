@@ -55,7 +55,9 @@
     messy: { heightJitter: 16, rotationJitter: 9.5, tileGap: 5, wordGap: 42, lineGap: 28 },
   };
 
-  const state = {
+  const STORAGE_KEY = "scrambler:settings:v1";
+
+  const DEFAULTS = {
     text: "CITY\nSCRAMBLE",
     mode: "filled", // "filled" | "hidden"
     tileStyle: "flat", // "flat" | "beveled"
@@ -72,8 +74,125 @@
     strokeWidth: 3,
     cornerRadius: 8,
     pngScale: 3,
-    overrides: new Map(), // tileIndex -> boolean (true = show, false = hide)
+    backdrop: "checker", // "checker" | "light" | "dark"
+    preset: "natural", // preset key or null
   };
+
+  const DEFAULT_ACCORDIONS = {
+    text: true,
+    style: false,
+    layout: false,
+    export: true,
+  };
+
+  const state = {
+    ...DEFAULTS,
+    overrides: new Map(), // tileIndex -> boolean (true = show, false = hide)
+    accordions: { ...DEFAULT_ACCORDIONS },
+  };
+
+  function saveSettings() {
+    try {
+      const payload = {
+        text: state.text,
+        mode: state.mode,
+        tileStyle: state.tileStyle,
+        interior: state.interior,
+        fontKey: state.fontKey,
+        align: state.align,
+        strokeColor: state.strokeColor,
+        seed: state.seed,
+        heightJitter: state.heightJitter,
+        rotationJitter: state.rotationJitter,
+        tileGap: state.tileGap,
+        wordGap: state.wordGap,
+        lineGap: state.lineGap,
+        strokeWidth: state.strokeWidth,
+        cornerRadius: state.cornerRadius,
+        pngScale: state.pngScale,
+        backdrop: state.backdrop,
+        preset: state.preset,
+        overrides: Array.from(state.overrides.entries()),
+        accordions: state.accordions,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore quota / privacy mode errors
+    }
+  }
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved !== "object") return;
+
+      for (const key of Object.keys(DEFAULTS)) {
+        if (key in saved && saved[key] !== undefined) {
+          if (key === "fontKey" && !FONTS[saved[key]]) continue;
+          state[key] = saved[key];
+        }
+      }
+      if (Array.isArray(saved.overrides)) {
+        state.overrides = new Map(
+          saved.overrides.filter(
+            (entry) => Array.isArray(entry) && typeof entry[0] === "number" && typeof entry[1] === "boolean"
+          )
+        );
+      }
+      if (saved.accordions && typeof saved.accordions === "object") {
+        state.accordions = { ...DEFAULT_ACCORDIONS, ...saved.accordions };
+      }
+    } catch {
+      // Ignore corrupted storage
+    }
+  }
+
+  function syncAllControlsToUI() {
+    document.getElementById("text-input").value = state.text;
+    document.getElementById("mode-filled").classList.toggle("active", state.mode === "filled");
+    document.getElementById("mode-hidden").classList.toggle("active", state.mode === "hidden");
+
+    document.getElementById("style-flat").classList.toggle("active", state.tileStyle === "flat");
+    document.getElementById("style-beveled").classList.toggle("active", state.tileStyle === "beveled");
+
+    document.getElementById("fill-white").classList.toggle("active", state.interior === "white");
+    document.getElementById("fill-none").classList.toggle("active", state.interior === "none");
+
+    document.getElementById("font-select").value = state.fontKey;
+    document.querySelectorAll("[data-align]").forEach((b) =>
+      b.classList.toggle("active", b.getAttribute("data-align") === state.align)
+    );
+
+    document.getElementById("stroke-color").value = state.strokeColor;
+    document.querySelectorAll(".swatch").forEach((s) =>
+      s.classList.toggle("active", s.getAttribute("data-color").toLowerCase() === state.strokeColor.toLowerCase())
+    );
+
+    document.getElementById("seed-input").value = state.seed;
+    document.getElementById("png-scale").value = String(state.pngScale);
+
+    document.querySelectorAll("[data-preset]").forEach((b) =>
+      b.classList.toggle("active", b.getAttribute("data-preset") === state.preset)
+    );
+
+    const canvasWrap = document.getElementById("canvas-wrap");
+    canvasWrap.classList.remove("bg-checker", "bg-light", "bg-dark");
+    canvasWrap.classList.add(`bg-${state.backdrop}`);
+    document.querySelectorAll("[data-bg]").forEach((b) =>
+      b.classList.toggle("active", b.getAttribute("data-bg") === state.backdrop)
+    );
+
+    document.querySelectorAll("[data-accordion]").forEach((det) => {
+      const key = det.getAttribute("data-accordion");
+      if (key in state.accordions) {
+        det.open = Boolean(state.accordions[key]);
+      }
+    });
+
+    syncSlidersToUI();
+  }
 
   const fontCache = new Map();
   let lastTileCount = 0;
@@ -420,6 +539,8 @@
         : "Click any tile in the preview to toggle its letter as a clue.";
     }
 
+    saveSettings();
+
     // Bind click handler on each tile for clue toggling
     container.querySelectorAll(".tile-node").forEach((node) => {
       node.addEventListener("click", () => {
@@ -502,6 +623,7 @@
   }
 
   function clearActivePreset() {
+    state.preset = null;
     document.querySelectorAll("[data-preset]").forEach((b) => b.classList.remove("active"));
   }
 
@@ -541,6 +663,7 @@
         const key = btn.getAttribute("data-preset");
         const p = PRESETS[key];
         if (!p) return;
+        state.preset = key;
         Object.assign(state, p);
         syncSlidersToUI();
         document.querySelectorAll("[data-preset]").forEach((b) => b.classList.toggle("active", b === btn));
@@ -657,6 +780,7 @@
     // PNG scale
     document.getElementById("png-scale").addEventListener("change", (e) => {
       state.pngScale = Number(e.target.value);
+      saveSettings();
     });
 
     // Preview background toggle
@@ -664,10 +788,41 @@
     document.querySelectorAll("[data-bg]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const bg = btn.getAttribute("data-bg");
+        state.backdrop = bg;
         canvasWrap.classList.remove("bg-checker", "bg-light", "bg-dark");
         canvasWrap.classList.add(`bg-${bg}`);
         document.querySelectorAll("[data-bg]").forEach((b) => b.classList.toggle("active", b === btn));
+        saveSettings();
       });
+    });
+
+    // Persist accordion open/closed states
+    document.querySelectorAll("[data-accordion]").forEach((det) => {
+      det.addEventListener("toggle", () => {
+        const key = det.getAttribute("data-accordion");
+        state.accordions[key] = det.open;
+        saveSettings();
+      });
+    });
+
+    // Reset all settings
+    document.getElementById("reset-settings").addEventListener("click", async () => {
+      Object.assign(state, DEFAULTS);
+      state.overrides.clear();
+      state.accordions = { ...DEFAULT_ACCORDIONS };
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      syncAllControlsToUI();
+      try {
+        await loadFont(state.fontKey);
+      } catch (err) {
+        console.error(err);
+      }
+      render();
+      showToast("Reset to default settings");
     });
 
     // Exports
@@ -720,8 +875,9 @@
   }
 
   async function init() {
+    loadSettings();
     bindUI();
-    syncSlidersToUI();
+    syncAllControlsToUI();
     render();
     try {
       await loadFont(state.fontKey);

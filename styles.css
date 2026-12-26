@@ -117,8 +117,69 @@ html, body {
 .panel {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 12px;
   background: #fff;
+}
+
+.accordion {
+  overflow: hidden;
+}
+
+.accordion-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 11px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+  transition: background-color 0.12s;
+}
+
+.accordion-summary::-webkit-details-marker {
+  display: none;
+}
+
+.accordion-summary:hover {
+  background: #fafafa;
+}
+
+.accordion-summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid var(--muted);
+  border-bottom: 1.75px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.16s ease;
+  margin-right: 2px;
+}
+
+.accordion[open] > .accordion-summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.accordion[open] > .accordion-summary::after {
+  transform: rotate(45deg);
+}
+
+.accordion-body {
+  padding: 12px;
+}
+
+.reset-all {
+  align-self: center;
+  color: var(--muted);
+  font-size: 11.5px;
+  padding: 2px 0;
+}
+
+.reset-all:hover {
+  color: var(--text);
 }
 
 .field-label {
