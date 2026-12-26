@@ -85,58 +85,6 @@
     export: true,
   };
 
-  const SEED_PARAM_KEYS = [
-    ["h", "heightJitter", 0, 24],
-    ["r", "rotationJitter", 0, 15],
-    ["t", "tileGap", -4, 28],
-    ["w", "wordGap", 16, 90],
-    ["l", "lineGap", 4, 64],
-  ];
-
-  function getBaseSeed(raw) {
-    const str = String(raw || "default");
-    const pipeIdx = str.indexOf("|");
-    const base = pipeIdx >= 0 ? str.slice(0, pipeIdx) : str;
-    return base.trim() || "default";
-  }
-
-  function formatSeed(baseSeed = getBaseSeed(state.seed)) {
-    const parts = SEED_PARAM_KEYS.map(([code, prop]) => `${code}${state[prop]}`);
-    return `${baseSeed}|${parts.join("|")}`;
-  }
-
-  function parseSeedString(raw) {
-    const str = String(raw || "");
-    const parts = str.split("|");
-    const base = (parts[0] || "").trim() || "default";
-    const params = {};
-    let hasParams = false;
-
-    for (let i = 1; i < parts.length; i++) {
-      const m = parts[i].trim().match(/^([hrtwl])(-?\d+(?:\.\d+)?)$/i);
-      if (!m) continue;
-      const code = m[1].toLowerCase();
-      const val = Number(m[2]);
-      const def = SEED_PARAM_KEYS.find(([k]) => k === code);
-      if (def && Number.isFinite(val)) {
-        const [, prop, min, max] = def;
-        params[prop] = Math.min(max, Math.max(min, val));
-        hasParams = true;
-      }
-    }
-    return { base, params, hasParams };
-  }
-
-  function syncSeedInput() {
-    const el = document.getElementById("seed-input");
-    if (el) el.value = formatSeed();
-  }
-
-  function updateSeedFromSliders() {
-    state.seed = formatSeed();
-    syncSeedInput();
-  }
-
   const state = {
     ...DEFAULTS,
     overrides: new Map(), // tileIndex -> boolean (true = show, false = hide)
@@ -222,7 +170,7 @@
       s.classList.toggle("active", s.getAttribute("data-color").toLowerCase() === state.strokeColor.toLowerCase())
     );
 
-    document.getElementById("seed-input").value = formatSeed();
+    document.getElementById("seed-input").value = state.seed;
     document.getElementById("png-scale").value = String(state.pngScale);
 
     document.querySelectorAll("[data-preset]").forEach((b) =>
@@ -336,7 +284,7 @@
 
   function computeLayout(text) {
     const { lines, totalTiles } = parseLines(text);
-    const rng = mulberry32(hashSeed(getBaseSeed(state.seed)));
+    const rng = mulberry32(hashSeed(String(state.seed || "default")));
     const lineData = [];
 
     let maxLineWidth = 0;
@@ -718,7 +666,6 @@
         state.preset = key;
         Object.assign(state, p);
         syncSlidersToUI();
-        updateSeedFromSliders();
         document.querySelectorAll("[data-preset]").forEach((b) => b.classList.toggle("active", b === btn));
         render();
       });
@@ -796,42 +743,16 @@
       });
     });
 
-    // Seed, copy & reroll
+    // Seed & reroll
     const seedInput = document.getElementById("seed-input");
     seedInput.addEventListener("input", () => {
-      const { base, params, hasParams } = parseSeedString(seedInput.value);
-      if (hasParams) {
-        Object.assign(state, params);
-        state.seed = formatSeed(base);
-        clearActivePreset();
-        syncSlidersToUI();
-      } else {
-        state.seed = formatSeed(base);
-      }
+      state.seed = seedInput.value;
       render();
     });
-    seedInput.addEventListener("blur", () => {
-      syncSeedInput();
-    });
-    seedInput.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        syncSeedInput();
-        seedInput.blur();
-      }
-    });
-    document.getElementById("copy-seed-btn").addEventListener("click", async () => {
-      const fullSeed = formatSeed();
-      try {
-        await navigator.clipboard.writeText(fullSeed);
-        showToast("Copied seed to clipboard");
-      } catch {
-        showToast("Could not copy seed");
-      }
-    });
     document.getElementById("reroll-btn").addEventListener("click", () => {
-      const nextBase = Math.random().toString(36).slice(2, 8);
-      state.seed = formatSeed(nextBase);
-      syncSeedInput();
+      const nextSeed = Math.random().toString(36).slice(2, 8);
+      state.seed = nextSeed;
+      seedInput.value = nextSeed;
       render();
     });
 
@@ -851,10 +772,7 @@
       el.addEventListener("input", () => {
         state[prop] = Number(el.value);
         out.textContent = `${state[prop]}${suffix}`;
-        if (resetsPreset) {
-          clearActivePreset();
-          updateSeedFromSliders();
-        }
+        if (resetsPreset) clearActivePreset();
         render();
       });
     }

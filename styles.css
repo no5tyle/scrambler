@@ -357,10 +357,9 @@ input[type="color"] {
 }
 
 .seed-group input[type="text"] {
-  width: 178px;
+  width: 112px;
   padding: 4px 7px;
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
 }
 
 .btn-icon {
