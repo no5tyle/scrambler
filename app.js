@@ -253,13 +253,20 @@
     const buffer = await res.arrayBuffer();
     const font = window.opentype.parse(buffer);
     fontCache.set(key, font);
-    setFontStatus(`${meta.label} ready`);
+    setFontStatus("");
     return font;
   }
 
   function setFontStatus(msg) {
     const el = document.getElementById("font-status");
-    if (el) el.textContent = msg;
+    const dot = document.getElementById("font-status-dot");
+    if (el) {
+      el.textContent = msg;
+      el.hidden = !msg;
+    }
+    if (dot) {
+      dot.hidden = !msg;
+    }
   }
 
   function showToast(msg) {
