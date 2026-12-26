@@ -61,7 +61,7 @@
     classic: { edgeColor: "#111111", textColor: "#111111", fillColor: "#ffffff" },
     wood: { edgeColor: "#8c5a2b", textColor: "#2b1b12", fillColor: "#f5e6c8" },
     inverted: { edgeColor: "#111111", textColor: "#ffffff", fillColor: "#111111" },
-    scouts: { edgeColor: "#4e2a84", textColor: "#4e2a84", fillColor: "#f3effa" },
+    forest: { edgeColor: "#1e5631", textColor: "#1e5631", fillColor: "#eef6f0" },
     blueprint: { edgeColor: "#1b365d", textColor: "#1b365d", fillColor: "#edf3fb" },
   };
 
@@ -156,6 +156,9 @@
       }
       if (state.interior === "white") {
         state.interior = "solid";
+      }
+      if (state.colorTheme === "scouts") {
+        state.colorTheme = null;
       }
       if (Array.isArray(saved.overrides)) {
         state.overrides = new Map(
